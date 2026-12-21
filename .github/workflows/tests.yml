@@ -1,0 +1,14 @@
+name: PostgreSQL tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: EventFlow
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 setup_env.py
+      - run: docker compose --profile test run --rm --build tests
