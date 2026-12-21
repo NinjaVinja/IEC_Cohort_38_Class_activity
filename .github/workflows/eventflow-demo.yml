@@ -1,0 +1,95 @@
+name: EventFlow Swagger evidence
+on:
+  push:
+    paths: ['.github/workflows/eventflow-demo.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: EventFlow
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 setup_env.py
+          docker compose up --build -d api
+          npm install --no-save swagger-ui-dist@5
+          pip install playwright
+          mkdir evidence
+          python - <<'PY'
+          import json, shutil, time
+          from playwright.sync_api import sync_playwright
+          base = "http://127.0.0.1:8000"
+          with sync_playwright() as pw:
+              browser = pw.chromium.launch(executable_path=shutil.which("google-chrome"))
+              ctx = browser.new_context(viewport=dict(width=1440,height=960),
+                  record_video_dir="evidence",record_video_size=dict(width=1440,height=960))
+              p = ctx.new_page()
+              p.set_default_timeout(12000)
+              token = ""
+              def intercept(route):
+                  url = route.request.url
+                  if "swagger-ui-dist" in url:
+                      return route.fulfill(path="node_modules/swagger-ui-dist/"+url.split("/")[-1])
+                  if url.startswith(base+"/events") or url.startswith(base+"/registrations"):
+                      return route.continue_(headers={**route.request.headers,"Authorization":"Bearer "+token})
+                  return route.continue_()
+              p.route("**/*",intercept)
+              try:
+                  p.goto(base+"/docs")
+                  p.locator(".opblock").first.wait_for()
+                  p.add_style_tag(content=".opblock-post[id*=login] .live-responses-table pre {visibility:hidden!important} .response-col_description pre {white-space:pre-wrap!important}")
+                  p.wait_for_timeout(1500)
+                  def call(n,method,path,status,body=None):
+                      print(n,method,path,flush=True)
+                      op=p.locator(".opblock-"+method.lower()).filter(has=p.locator('.opblock-summary-path[data-path="'+path+'"]'))
+                      op.locator(".opblock-summary").click()
+                      op.locator(".try-out__btn").click()
+                      if "{id}" in path:
+                          op.locator('tr[data-param-name="id"] input').first.fill("1")
+                      if body is not None:
+                          op.locator("textarea").first.fill(json.dumps(body,indent=2))
+                      p.wait_for_timeout(900)
+                      with p.expect_response(lambda r:r.request.method==method and r.url.split("?")[0]==base+path.replace("{id}","1")) as result:
+                          op.locator("button.execute").click()
+                      response=result.value
+                      print(response.status,flush=True)
+                      assert response.status==status
+                      live=op.locator(".live-responses-table")
+                      live.wait_for()
+                      live.scroll_into_view_if_needed()
+                      p.wait_for_timeout(1800)
+                      op.screenshot(path=f"evidence/{n:02}-{method}-{status}.png")
+                      op.locator(".opblock-summary").click()
+                      return response.json() if status!=204 else {}
+                  user=dict(email="demo@example.com",password="DisposableDemo123")
+                  call(1,"POST","/auth/signup",201,dict(user,name="Demo Employee"))
+                  token=call(2,"POST","/auth/login",200,user)["access_token"]
+                  event=dict(title="Python Workshop",location="Lahore",description="Build your first API",event_date="2027-01-15",max_capacity=10)
+                  call(3,"POST","/events",201,event)
+                  call(4,"GET","/events",200)
+                  item="/events/{id}"
+                  call(5,"GET",item,200)
+                  call(6,"PUT",item,200,dict(event,location="Lahore Auditorium"))
+                  seats=item+"/registrations"
+                  call(7,"POST",seats,201,{"attending":True})
+                  call(8,"GET",seats,200)
+                  call(9,"DELETE","/registrations/{id}",204)
+                  call(10,"DELETE",item,204)
+                  call(11,"GET",item,404)
+                  p.goto(base)
+                  p.wait_for_timeout(1800)
+              finally:
+                  ctx.close()
+                  browser.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EventFlow-Swagger
+          path: EventFlow/evidence
+          retention-days: 7
