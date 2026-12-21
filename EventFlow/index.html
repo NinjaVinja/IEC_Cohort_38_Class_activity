@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EventFlow · Acme</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1080px;padding:4vw;background:#f5f6f0;color:#193932;font:16px/1.5 system-ui}
+header,nav,form,footer,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer{justify-content:space-between}
+header b{font-size:23px;letter-spacing:-1px}a{color:inherit}section{background:#103e35;color:white;padding:4vw;border-radius:22px;margin:28px 0}
+h1{font-size:clamp(36px,6vw,66px);letter-spacing:-.06em;margin:10px 0 24px;line-height:1.1}
+small{font-weight:700;letter-spacing:2px;color:#c9f590}button,input,textarea{font:inherit;border:1px solid #d2ddd4;padding:10px 14px;border-radius:10px;min-width:0}
+button{cursor:pointer;background:white;color:#143e35;font-weight:600}button:hover,.hot{background:#ccf792;border-color:transparent}button:disabled{opacity:.45}
+article,dialog{background:white;border:1px solid #dee5dc;border-radius:18px;padding:24px;overflow-wrap:anywhere}article{margin:14px 0}
+dialog{width:min(480px,95vw);color:inherit}dialog::backdrop{background:#102f2999}dialog form{display:grid;grid-template-columns:1fr}
+dialog input,textarea{width:100%}h2{letter-spacing:-.04em;margin:10px 0}p{color:#526a62;white-space:pre-wrap}
+time{font-weight:bold;color:#226855}output{display:block;color:#9e3516;margin:10px 0}#search input:first-child{flex:1;min-width:145px}
+</style>
+<header><b>✳ EventFlow</b><nav><a href="/docs">API docs</a><button id="account">Sign in</button><button id="create" class="hot">＋ New event</button></nav></header>
+<section><small>ACME CORP / EMPLOYEE CALENDAR</small><h1>What's happening?</h1>
+<form id="search"><input name="title" placeholder="Search by title" aria-label="Title"><input name="date" type="date" aria-label="Date"><button class="hot">Find events</button><button type="button" id="clear">Reset</button></form></section>
+<output id="notice" role="status"></output><main></main><footer><button id="back">Previous</button><span id="page"></span><button id="next">Next</button></footer>
+<dialog><button id="close">Close</button><h2 id="heading"></h2><output id="error"></output><div id="content"></div></dialog>
+<script>
+const $=s=>document.querySelector(s), modal=$('dialog'), box=$('#content')
+let token='', me=0, offset=0, version=0
+function report(e){$(modal.open?'#error':'#notice').textContent=e.message}
+async function api(path,method='GET',body){
+ const headers={'Content-Type':'application/json'}
+ if(token)headers.Authorization='Bearer '+token
+ const res=await fetch(path,{method,headers,body:JSON.stringify(body)})
+ if(res.status===204)return
+ const data=await res.json()
+ if(!res.ok)throw Error(Array.isArray(data.detail)?data.detail.map(x=>x.loc.join('.')+' '+x.msg).join(', '):data.detail||'Request failed')
+ return data
+}
+function add(parent,tag,text,action){
+ const el=document.createElement(tag);el.textContent=text
+ if(action)el.onclick=()=>Promise.resolve().then(action).catch(report)
+ parent.append(el);return el
+}
+function openBox(title){
+ box.replaceChildren();$('#heading').textContent=title;$('#error').textContent=''
+ if(!modal.open)modal.showModal()
+}
+$('#close').onclick=()=>modal.close()
+function form(fields,label,run,values={}){
+ const f=add(box,'form','')
+ for(const [key,type] of fields){
+  const l=add(f,'label',key.replaceAll('_',' '))
+  const i=add(l,type==='textarea'?'textarea':'input','')
+  i.name=key;i.required=true;i.value=values[key]??''
+  if(type!=='textarea')i.type=type
+  if(type==='number')i.min=1
+  if(type==='password')i.minLength=8
+ }
+ const submit=add(f,'button',label);submit.className='hot'
+ f.onsubmit=async e=>{e.preventDefault();submit.disabled=true
+ try{await run(Object.fromEntries(new FormData(f)));modal.close();await list()}
+ catch(err){report(err)}finally{submit.disabled=false}}
+}
+function signin(join=false){
+ openBox(join?'Create account':'Sign in')
+ const fields=[['email','email'],['password','password']]
+ if(join)fields.unshift(['name','text'])
+ form(fields,join?'Create and sign in':'Sign in',async data=>{
+  if(join)await api('/auth/signup','POST',data)
+  const r=await api('/auth/login','POST',{email:data.email,password:data.password})
+  token=r.access_token;me=r.user_id;$('#account').textContent='Sign out · #'+me
+ })
+ add(box,'button',join?'Already registered?':'Create account',()=>signin(!join))
+}
+$('#account').onclick=()=>me?location.reload():signin()
+function edit(row={}){
+ if(!me)return signin()
+ openBox(row.id?'Edit event':'New event')
+ form([['title','text'],['description','textarea'],['location','text'],['event_date','date'],['max_capacity','number']],'Save event',async d=>{
+  d.max_capacity=Number(d.max_capacity)
+  await api(row.id?'/events/'+row.id:'/events',row.id?'PUT':'POST',d);offset=0
+ },row)
+}
+$('#create').onclick=()=>edit()
+async function seats(id,start=0){
+ if(!me)return signin()
+ const url='/events/'+id+'/registrations'
+ const rows=await api(url+'?limit=10&skip='+start)
+ openBox('Attendance · Event #'+id)
+ if(!rows.length)add(box,'p','No registrations on this page.')
+ for(const r of rows){
+  const line=add(box,'p','Employee #'+r.user_id+' · Seat #'+r.id+' ')
+  if(r.user_id===me)add(line,'button','Cancel my seat',async()=>{await api('/registrations/'+r.id,'DELETE');await seats(id)})
+ }
+ if(start)add(box,'button','Previous',()=>seats(id,start-10))
+ if(rows.length===10)add(box,'button','Next',()=>seats(id,start+10))
+ add(box,'button','Reserve my seat',async()=>{await api(url,'POST',{attending:true});await seats(id);$('#error').textContent='Seat confirmed.'}).className='hot'
+}
+async function list(){
+ const n=++version,q=new URLSearchParams(new FormData($('#search')))
+ if(!q.get('date'))q.delete('date')
+ const rows=await api('/events?limit=7&skip='+offset+'&'+q)
+ if(n!==version)return
+ const main=$('main');main.replaceChildren();$('#notice').textContent=''
+ if(!rows.length)add(main,'p','No events here. Change your filters or create an event.')
+ for(const r of rows.slice(0,6)){
+  const card=add(main,'article',''),url='/events/'+r.id
+  add(card,'time',r.event_date+'  ·  '+r.location)
+  add(card,'h2',r.title);add(card,'p',r.description)
+  add(card,'p','Capacity '+r.max_capacity+'   /   Organizer #'+r.created_by)
+  const actions=add(card,'div','');actions.className='row'
+  add(actions,'button','Attendance & booking',()=>seats(r.id)).className='hot'
+  if(r.created_by===me){
+   add(actions,'button','Edit',async()=>edit(await api(url)))
+   add(actions,'button','Delete',async()=>{if(confirm('Delete this event and all seats?')){await api(url,'DELETE');offset=0;await list()}})
+  }
+ }
+ $('#page').textContent='Page '+(offset/6+1);$('#back').disabled=!offset;$('#next').disabled=rows.length<=6
+}
+function go(pos){offset=pos;list().catch(report)}
+$('#back').onclick=()=>go(offset-6);$('#next').onclick=()=>go(offset+6)
+$('#search').onsubmit=e=>{e.preventDefault();go(0)}
+$('#clear').onclick=()=>{$('#search').reset();go(0)}
+go(0)
+</script></html>
