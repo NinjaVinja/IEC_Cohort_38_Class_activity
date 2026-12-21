@@ -1,0 +1,47 @@
+name: eventflow
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?generate .env}
+      POSTGRES_DB: eventflow
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d eventflow"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:${DB_PASSWORD}@db/eventflow
+      JWT_SECRET: ${JWT_SECRET:?generate .env}
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      db:
+        condition: service_healthy
+  testdb:
+    profiles: ["test"]
+    image: postgres:16-alpine
+    tmpfs: [/var/lib/postgresql/data]
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: eventflow_test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d eventflow_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  tests:
+    profiles: ["test"]
+    build: .
+    command: ["python","-m","pytest","-v"]
+    environment:
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres:${DB_PASSWORD}@testdb/eventflow_test
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      testdb:
+        condition: service_healthy
+volumes:
+  data: {}
