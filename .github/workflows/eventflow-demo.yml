@@ -19,6 +19,7 @@ jobs:
           docker compose up --build -d api
           npm install --no-save swagger-ui-dist@5
           pip install playwright
+          python -m playwright install ffmpeg
           mkdir evidence
           python - <<'PY'
           import json, shutil, time
