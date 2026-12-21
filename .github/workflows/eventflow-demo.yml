@@ -54,7 +54,7 @@ jobs:
                           op.locator('tr[data-param-name="id"] input').first.fill("1")
                       if body is not None:
                           op.locator("textarea").first.fill(json.dumps(body,indent=2))
-                      p.wait_for_timeout(900)
+                      p.wait_for_timeout(600)
                       with p.expect_response(lambda r:r.request.method==method and r.url.split("?")[0]==base+path.replace("{id}","1")) as result:
                           op.locator("button.execute").click()
                       response=result.value
@@ -63,7 +63,7 @@ jobs:
                       live=op.locator(".live-responses-table")
                       live.wait_for()
                       live.scroll_into_view_if_needed()
-                      p.wait_for_timeout(1800)
+                      p.wait_for_timeout(1250)
                       op.screenshot(path=f"evidence/{n:02}-{method}-{status}.png")
                       op.locator(".opblock-summary").click()
                       return response.json() if status!=204 else {}
@@ -81,6 +81,7 @@ jobs:
                   call(8,"GET",seats,200)
                   call(9,"DELETE","/registrations/{id}",204)
                   call(10,"DELETE",item,204)
+                  p.reload()
                   call(11,"GET",item,404)
                   p.goto(base)
                   p.wait_for_timeout(1800)
